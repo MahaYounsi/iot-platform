@@ -1,0 +1,39 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# --- Node (dashboard bonus éventuel) ---
+node_modules/
+dist/
+
+# --- Variables d'environnement (seul .env.example est versionné) ---
+.env
+.env.*
+!.env.example
+
+# --- Spark : checkpoints et artefacts locaux ---
+checkpoints/
+spark-warehouse/
+metastore_db/
+derby.log
+
+# --- Airflow : logs et fichiers générés ---
+airflow/logs/
+airflow/airflow.db
+airflow/airflow.cfg
+airflow/webserver_config.py
+alertes_airflow.log
+
+# --- Data lake Parquet (généré par le DAG) ---
+data-lake/
+
+# --- IDE / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

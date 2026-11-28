@@ -1,0 +1,87 @@
+name: iot-platform
+
+services:
+  # -------------------------------------------------------------------
+  # Kafka en mode KRaft (sans ZooKeeper) : un seul noeud qui joue à la
+  # fois le rôle de broker et de contrôleur.
+  # -------------------------------------------------------------------
+  service-kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    hostname: service-kafka
+    ports:
+      - "29092:29092"   # accès depuis l'hôte (tests/inject_edge_cases.py)
+    environment:
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-MkU3OEVBNTcwNTJENDM2Qk}
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@service-kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # 3 listeners : interne Docker (9092), contrôleur KRaft (9093), hôte (29092)
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,PLAINTEXT_HOST://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://service-kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      # Un seul broker -> facteur de réplication 1 pour les topics internes
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Le topic est créé explicitement (6 partitions) par service-kafka-init
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [iot-net]
+
+  # -------------------------------------------------------------------
+  # Conteneur éphémère : crée le topic iot.mesures (6 partitions) puis
+  # s'arrête. Les services qui produisent/consomment attendent sa fin
+  # (condition: service_completed_successfully).
+  # -------------------------------------------------------------------
+  service-kafka-init:
+    image: confluentinc/cp-kafka:7.6.0
+    depends_on:
+      service-kafka: { condition: service_healthy }
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        kafka-topics --bootstrap-server service-kafka:9092 --create --if-not-exists \
+          --topic ${KAFKA_TOPIC:-iot.mesures} \
+          --partitions ${KAFKA_PARTITIONS:-6} \
+          --replication-factor 1 &&
+        kafka-topics --bootstrap-server service-kafka:9092 --describe --topic ${KAFKA_TOPIC:-iot.mesures}
+    restart: "no"
+    networks: [iot-net]
+
+  # -------------------------------------------------------------------
+  # MongoDB : mesures brutes, agrégats, alertes, DLQ, consolidations
+  # -------------------------------------------------------------------
+  service-db:
+    image: mongo:7.0
+    ports:
+      - "27017:27017"   # accès mongosh / Compass depuis l'hôte (démo)
+    volumes:
+      # Persistance des données : sans ce volume, tout est perdu à la
+      # suppression du conteneur (docker compose down / rebuild).
+      - mongo-data:/data/db
+      # Script exécuté au premier démarrage : création des index
+      - ./mongo/init-indexes.js:/docker-entrypoint-initdb.d/init-indexes.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [iot-net]
+
+volumes:
+  kafka-data:
+  mongo-data:
+
+networks:
+  iot-net:
+    driver: bridge
