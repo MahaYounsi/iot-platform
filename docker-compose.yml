@@ -59,6 +59,24 @@ services:
     networks: [iot-net]
 
   # -------------------------------------------------------------------
+  # Simulateur de capteurs : 10 capteurs x 3 types toutes les 500 ms
+  # -------------------------------------------------------------------
+  service-producer:
+    build: ./producer
+    environment:
+      - KAFKA_BOOTSTRAP=${KAFKA_BOOTSTRAP:-service-kafka:9092}
+      - KAFKA_TOPIC=${KAFKA_TOPIC:-iot.mesures}
+      - NB_CAPTEURS=${NB_CAPTEURS:-10}
+      - PRODUCER_INTERVAL_MS=${PRODUCER_INTERVAL_MS:-500}
+      - ANOMALY_INTERVAL_S=${ANOMALY_INTERVAL_S:-20}
+    depends_on:
+      service-kafka: { condition: service_healthy }
+      # le topic doit exister (6 partitions) avant le premier envoi
+      service-kafka-init: { condition: service_completed_successfully }
+    networks: [iot-net]
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------
   # MongoDB : mesures brutes, agrégats, alertes, DLQ, consolidations
   # -------------------------------------------------------------------
   service-db:
