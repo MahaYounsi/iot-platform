@@ -1,0 +1,62 @@
+=== Injection des cas limites (2026-11-29 00:34:47 UTC) ===
+Kafka : service-kafka:9092, topic iot.mesures
+
+[retard]       test-retard         event_time=00:34:42.716 (retard   5 s)
+[retard]       test-retard         event_time=00:34:32.716 (retard  15 s)
+[retard]       test-retard         event_time=00:34:22.716 (retard  25 s)
+[retard]       test-retard         event_time=00:34:12.716 (retard  35 s)
+[retard]       test-retard         event_time=00:34:02.716 (retard  45 s)
+[hors wm]      test-hors-watermark event_time=00:33:17.716 (retard  90 s)
+[hors wm]      test-hors-watermark event_time=00:32:47.716 (retard 120 s)
+[hors wm]      test-hors-watermark event_time=00:31:47.716 (retard 180 s)
+[désordre]     test-desordre       ordre d'envoi : 00:34:45.716, 00:34:33.716, 00:34:41.716, 00:34:25.716, 00:34:38.716, 00:34:30.716
+[doublon]      test-doublon        4 messages distincts, publiés 2 fois chacun (8 envois)
+[malformé]     attendu « JSON invalide » : {"capteur_id": "capteur-1", "type": "temperature", "valeur": 21.5, "ev
+[malformé]     attendu « JSON invalide » : ceci n'est pas du JSON
+[malformé]     attendu « champ manquant : valeur » : {"capteur_id": "capteur-1", "type": "temperature", "event_time": 17959
+[malformé]     attendu « champ manquant : capteur_id, event_time » : {"type": "humidite", "valeur": 40.0}
+[malformé]     attendu « valeur non numérique » : {"capteur_id": "capteur-1", "type": "temperature", "valeur": "abc", "e
+[malformé]     attendu « type inconnu » : {"capteur_id": "capteur-1", "type": "pression", "valeur": 1013.0, "eve
+[malformé]     attendu « valeur hors bornes physiques » : {"capteur_id": "capteur-1", "type": "humidite", "valeur": 150.0, "even
+[malformé]     attendu « event_time invalide » : {"capteur_id": "capteur-1", "type": "temperature", "valeur": 21.0, "ev
+[malformé]     attendu « event_time dans le futur » : {"capteur_id": "capteur-1", "type": "temperature", "valeur": 21.0, "ev
+[anomalie]     test-anomalie       30 valeurs ~20 °C puis pic à 30 °C (00:34:42.716)
+
+Injection terminée.
+Envoi de valeurs normales pour test-anomalie pendant 60 s (résolution de l'alerte)...
+Attente de la fin du traitement Spark (15 s)...
+
+=== Vérification dans MongoDB ===
+
+1. Événements en retard de 5 à 45 s (watermark 1 min) : intégrés
+  [OK] 7/7 fenêtres attendues présentes avec le bon nb_mesures
+
+2. Événements en retard de 90 à 180 s : écartés par le watermark
+  [OK] aucune fenêtre d'agrégat créée (0 trouvée(s))
+  [OK] mais conservés dans la collection mesures (3/3) : le batch quotidien Airflow les prendra en compte
+
+3. Événements désordonnés : rangés selon leur event_time
+  [OK] 5/5 fenêtres conformes à l'event_time (et non à l'ordre d'arrivée)
+
+4. Doublons stricts : neutralisés
+  [OK] collection mesures : 4 document(s) pour 4 messages distincts envoyés 2 fois (upsert sur capteur_id, type, event_time)
+  [OK] agrégats : nb_mesures non gonflé (dropDuplicatesWithinWatermark)
+
+5. Messages malformés : dead letter queue
+  [OK] « JSON invalide » : 2/2 en DLQ
+  [OK] « champ manquant : valeur » : 1/1 en DLQ
+  [OK] « champ manquant : capteur_id, event_time » : 1/1 en DLQ
+  [OK] « valeur non numérique » : 1/1 en DLQ
+  [OK] « type inconnu » : 1/1 en DLQ
+  [OK] « valeur hors bornes physiques » : 1/1 en DLQ
+  [OK] « event_time invalide » : 1/1 en DLQ
+  [OK] « event_time dans le futur » : 1/1 en DLQ
+     exemple de document dlq : raison='JSON invalide', message_brut='{"capteur_id": "capteur-1", "type": "temperature",', recu_le=00:34:50, kafka=2/35385
+     total dlq : 5345 document(s)
+
+6. Détection d'anomalie (référence = fenêtre précédente complète)
+  [OK] pic à 30 °C détecté : alerte créée
+     référence 00:34:10-00:34:40 : moyenne 20.0044, écart-type 0.3675, n = 27, |30 - 20.0044| > 0.735
+  [OK] statut actuel : resolue (résolue le 00:35:20, fenêtre 00:34:50-00:35:20 sans valeur hors seuil)
+
+=== Bilan : 16/16 contrôles réussis ===
