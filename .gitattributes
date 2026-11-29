@@ -1,0 +1,7 @@
+# Les scripts shell exécutés dans les conteneurs Linux doivent garder des fins
+# de ligne LF, même après un clone sous Windows (core.autocrlf=true).
+*.sh   text eol=lf
+*.py   text eol=lf
+*.yml  text eol=lf
+*.properties text eol=lf
+Dockerfile text eol=lf

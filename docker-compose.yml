@@ -77,6 +77,38 @@ services:
     restart: unless-stopped
 
   # -------------------------------------------------------------------
+  # Spark Structured Streaming : agrégats fenêtrés, DLQ, alertes
+  # -------------------------------------------------------------------
+  service-spark:
+    build: ./spark
+    # pas de container_name : le service doit pouvoir être scalé
+    # (docker compose up --scale service-spark=2)
+    environment:
+      - KAFKA_BOOTSTRAP=${KAFKA_BOOTSTRAP:-service-kafka:9092}
+      - KAFKA_TOPIC=${KAFKA_TOPIC:-iot.mesures}
+      - KAFKA_PARTITIONS=${KAFKA_PARTITIONS:-6}
+      - MONGO_URL=${MONGO_URL:-mongodb://service-db:27017/iot}
+      - MONGO_DB=${MONGO_DB:-iot}
+      - CHECKPOINT_DIR=/checkpoints
+      - SPARK_TRIGGER=${SPARK_TRIGGER:-5 seconds}
+      - SPARK_MAX_OFFSETS_PER_TRIGGER=${SPARK_MAX_OFFSETS_PER_TRIGGER:-20000}
+      - SPARK_REPLICAS=${SPARK_REPLICAS:-1}
+    volumes:
+      # Checkpoints (offsets Kafka consommés + état des fenêtres/dédoublonnage)
+      # sur un volume persistant : après un docker kill, le conteneur relancé
+      # reprend exactement au dernier micro-batch validé, sans perte ni doublon.
+      # Sans volume, le checkpoint disparaîtrait avec le conteneur recréé.
+      - spark-checkpoints:/checkpoints
+    depends_on:
+      service-kafka: { condition: service_healthy }
+      service-kafka-init: { condition: service_completed_successfully }
+      service-db: { condition: service_healthy }
+    networks: [iot-net]
+    # docker kill (SIGKILL) ne compte pas comme un arrêt manuel : Docker
+    # relance le conteneur, qui reprend depuis le checkpoint.
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------
   # MongoDB : mesures brutes, agrégats, alertes, DLQ, consolidations
   # -------------------------------------------------------------------
   service-db:
@@ -96,9 +128,98 @@ services:
       retries: 5
     networks: [iot-net]
 
+  # -------------------------------------------------------------------
+  # Base de métadonnées d'Airflow (DAG runs, états des tâches, XCom).
+  # PostgreSQL plutôt que SQLite : LocalExecutor, et pas de verrou de base
+  # quand un backfill tourne en parallèle du scheduler (voir ADR).
+  # -------------------------------------------------------------------
+  service-airflow-db:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=airflow
+      - POSTGRES_PASSWORD=${AIRFLOW_DB_PASSWORD:-airflow}
+      - POSTGRES_DB=airflow
+    volumes:
+      - airflow-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow", "-d", "airflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [iot-net]
+
+  # -------------------------------------------------------------------
+  # Airflow : DAG batch quotidien iot_consolidation_quotidienne
+  # -------------------------------------------------------------------
+  service-airflow:
+    build: ./airflow
+    ports: ["8080:8080"]
+    environment:
+      - MONGO_URL=${MONGO_URL:-mongodb://service-db:27017/iot}
+      - MONGO_DB=${MONGO_DB:-iot}
+      - DATA_LAKE_DIR=/opt/airflow/data-lake
+      - AIRFLOW_ALERTES_LOG=/opt/airflow/logs/alertes_airflow.log
+      - AIRFLOW_ADMIN_USER=${AIRFLOW_ADMIN_USER:-admin}
+      - AIRFLOW_ADMIN_PASSWORD=${AIRFLOW_ADMIN_PASSWORD:-admin}
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@service-airflow-db:5432/airflow
+      - AIRFLOW__CORE__LOAD_EXAMPLES=false
+      - AIRFLOW__CORE__DEFAULT_TIMEZONE=utc
+      - AIRFLOW__WEBSERVER__SECRET_KEY=${AIRFLOW_SECRET_KEY:-iot-platform-dev-secret}
+      - AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL=30
+    volumes:
+      # Data lake Parquet (exports partitionnés par date) : persistant
+      - data-lake:/opt/airflow/data-lake
+      # Logs des tâches + alertes_airflow.log (on_failure_callback)
+      - airflow-logs:/opt/airflow/logs
+    depends_on:
+      service-db: { condition: service_healthy }
+      service-airflow-db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "-s", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    networks: [iot-net]
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------
+  # API REST de consultation (FastAPI)
+  # -------------------------------------------------------------------
+  service-api:
+    build: ./api
+    ports: ["3001:3001"]
+    environment:
+      - MONGO_URL=${MONGO_URL:-mongodb://service-db:27017/iot}
+      - MONGO_DB=${MONGO_DB:-iot}
+    depends_on:
+      service-db: { condition: service_healthy }
+    networks: [iot-net]
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------
+  # Scripts de test, lancés à la demande (profil « tests ») :
+  #   docker compose --profile tests run --rm service-tests
+  #   docker compose --profile tests run --rm service-tests python seed_historique.py
+  # -------------------------------------------------------------------
+  service-tests:
+    build: ./tests
+    profiles: [tests]
+    environment:
+      - KAFKA_BOOTSTRAP=${KAFKA_BOOTSTRAP:-service-kafka:9092}
+      - KAFKA_TOPIC=${KAFKA_TOPIC:-iot.mesures}
+      - MONGO_URL=${MONGO_URL:-mongodb://service-db:27017/iot}
+      - MONGO_DB=${MONGO_DB:-iot}
+    networks: [iot-net]
+
 volumes:
   kafka-data:
   mongo-data:
+  spark-checkpoints:
+  airflow-db-data:
+  airflow-logs:
+  data-lake:
 
 networks:
   iot-net:
