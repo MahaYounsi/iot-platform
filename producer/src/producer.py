@@ -7,11 +7,14 @@ Kafka iot.mesures, avec capteur_id comme clé de partitionnement.
 
 Choix de modélisation :
 - chaque couple (capteur, type) a une valeur de base propre ;
-- le bruit est UNIFORME et borné (et non gaussien). Avec un bruit gaussien,
-  environ 4,6 % des valeurs dépassent naturellement 2 écarts-types : la règle
-  d'anomalie |v - moyenne| > 2σ lèverait des alertes en permanence. Un bruit
-  uniforme sur [-a, +a] a un écart-type de a/√3, donc 2σ ≈ 1,15a > a : le
-  bruit normal ne déclenche (quasiment) jamais d'alerte ;
+- le bruit est BORNÉ (et non gaussien). Avec un bruit gaussien, environ 4,6 %
+  des valeurs dépassent naturellement 2 écarts-types : la règle d'anomalie
+  |v - moyenne| > 2σ lèverait des alertes en permanence. On utilise un bruit
+  a·sin(U), U uniforme sur [0, 2π[ (loi « arcsinus », oscillation de phase
+  aléatoire) : il est borné par a et son écart-type vaut a/√2, donc
+  2σ ≈ 1,41a, soit 41 % de marge au-dessus du bruit maximal. (Un bruit
+  uniforme ne laisse que 15 % de marge, 2σ = 1,15a : les fluctuations de
+  l'écart-type estimé sur 60 points suffisaient à créer des faux positifs.)
 - toutes les ANOMALY_INTERVAL_S secondes, une anomalie (pic de 6 à 10 fois
   l'amplitude du bruit) est injectée sur un couple tiré au hasard, ce qui
   garantit plusieurs anomalies observables par minute (exigence 3.2).
@@ -19,6 +22,7 @@ Choix de modélisation :
 
 import json
 import logging
+import math
 import os
 import random
 import signal
@@ -101,7 +105,8 @@ def borner(valeur: float, type_mesure: str) -> float:
 
 def generer_valeur(base: float, type_mesure: str) -> float:
     a = TYPES[type_mesure]["bruit"]
-    return round(borner(base + random.uniform(-a, a), type_mesure), 2)
+    bruit = a * math.sin(random.uniform(0, 2 * math.pi))  # borné par a, σ = a/√2
+    return round(borner(base + bruit, type_mesure), 2)
 
 
 def generer_anomalie(base: float, type_mesure: str) -> float:
@@ -119,9 +124,11 @@ def main():
     signal.signal(signal.SIGINT, arreter)
 
     capteurs = [f"capteur-{i}" for i in range(1, NB_CAPTEURS + 1)]
-    # Valeur de base fixe par couple (capteur, type)
+    # Valeur de base fixe par couple (capteur, type), DÉTERMINISTE (graine =
+    # nom du couple) : un redémarrage du producteur ne crée pas de saut de
+    # niveau, qui serait légitimement détecté comme une rupture.
     bases = {
-        (c, t): random.uniform(p["base_min"], p["base_max"])
+        (c, t): random.Random(f"{c}/{t}").uniform(p["base_min"], p["base_max"])
         for c in capteurs
         for t, p in TYPES.items()
     }
