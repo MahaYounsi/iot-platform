@@ -1,0 +1,3 @@
+# Versions fixées par le fichier de contraintes d'Airflow 2.9.3 (voir Dockerfile)
+pymongo
+pyarrow
