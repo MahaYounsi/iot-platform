@@ -80,10 +80,13 @@ def ecriture_atomique(table, chemin):
 def alerte_echec(context):
     """on_failure_callback : appelé après l'échec DÉFINITIF d'une tâche (retries épuisés)."""
     ti = context["task_instance"]
+    # Airflow 2.9 : hors exécution, try_number vaut « prochain essai » ;
+    # prev_attempted_tries donne le nombre d'essais réellement effectués.
+    essais = getattr(ti, "prev_attempted_tries", None) or ti.try_number
     ligne = (
         f"{pendulum.now('UTC').to_iso8601_string()} | ECHEC DEFINITIF"
         f" | dag={ti.dag_id} | tache={ti.task_id} | journee={context['ds']}"
-        f" | run={context['run_id']} | tentatives={ti.try_number}"
+        f" | run={context['run_id']} | tentatives={essais}/{ti.max_tries + 1}"
         f" | erreur={str(context.get('exception')).replace(chr(10), ' ')}\n"
     )
     os.makedirs(os.path.dirname(ALERTES_LOG), exist_ok=True)
