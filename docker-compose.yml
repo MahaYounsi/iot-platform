@@ -159,6 +159,8 @@ services:
       - MONGO_DB=${MONGO_DB:-iot}
       - DATA_LAKE_DIR=/opt/airflow/data-lake
       - AIRFLOW_ALERTES_LOG=/opt/airflow/logs/alertes_airflow.log
+      - QUALITE_VOLUME_MIN=${QUALITE_VOLUME_MIN:-1000}
+      - QUALITE_TAUX_DLQ_MAX=${QUALITE_TAUX_DLQ_MAX:-0.02}
       - AIRFLOW_ADMIN_USER=${AIRFLOW_ADMIN_USER:-admin}
       - AIRFLOW_ADMIN_PASSWORD=${AIRFLOW_ADMIN_PASSWORD:-admin}
       - AIRFLOW__CORE__EXECUTOR=LocalExecutor
