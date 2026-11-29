@@ -75,6 +75,8 @@ Avec seulement 10 clés, le hachage est déséquilibré : la partition 0 porte 4
 
 ## 2. Démonstrations (soutenance)
 
+> Les commandes sont écrites pour un shell **bash** (Linux, macOS, Git Bash sous Windows). Sous Windows PowerShell 5.1, celles qui passent du JavaScript à `mongosh --eval` avec des guillemets doubles imbriqués échouent : PowerShell retire ces guillemets avant de les transmettre à Docker. Les scripts Python lancés par `service-tests` fonctionnent avec n'importe quel shell.
+
 ### 2.1 Cas limites : watermark, désordre, doublons, DLQ, anomalie
 
 ```bash
@@ -146,12 +148,19 @@ docker compose exec service-airflow airflow dags backfill -s 2026-11-26 -e 2026-
 
 > `-e 2026-11-28` ne produirait que 2 runs : la borne de fin est le 28 à 00:00, donc le run du 28 à 02:00 est exclu.
 
-Preuve d'idempotence, à lancer après chaque passage :
+> **Erreur « Backfill cannot be created … already scheduled in a RUNNING state »** : au démarrage, le DAG étant actif, le scheduler lance de lui-même le run de la dernière période écoulée (J-2). Si ce run est encore en cours (par exemple en retry parce que le seed n'était pas encore fait), Airflow refuse de le convertir en backfill. Attendre qu'il soit terminé, puis relancer le backfill :
+> `docker compose exec service-airflow airflow dags list-runs -d iot_consolidation_quotidienne`
+
+Preuve d'idempotence, à lancer après chaque passage (sans date : les 3 journées avant aujourd'hui) :
 
 ```bash
-docker compose exec service-db mongosh iot --quiet --eval 'const c=require("crypto"); ["2026-11-26","2026-11-27","2026-11-28"].forEach(d=>{const docs=db.consolidations_quotidiennes.find({date:d},{_id:0}).sort({capteur_id:1,type:1}).toArray(); print(d, docs.length, c.createHash("md5").update(EJSON.stringify(docs)).digest("hex"))})'
+docker compose --profile tests run --rm service-tests python empreinte_consolidations.py
+#   journée      documents  empreinte MD5 du contenu
+#   2026-11-26          30  ...      <- identique d'un passage à l'autre
 docker compose exec service-airflow find /opt/airflow/data-lake -type f
 ```
+
+(Sous Git Bash, préfixer la commande `find` par `MSYS_NO_PATHCONV=1`, sinon le chemin `/opt/...` est réécrit en `C:/Program Files/Git/opt/...`.)
 
 Résultat mesuré : empreintes MD5 identiques entre les deux passages, et un seul fichier par jour (`consolidations/date=YYYY-MM-DD/consolidation_YYYYMMDD.parquet`).
 
@@ -319,5 +328,6 @@ iot-platform/
     ├── Dockerfile
     ├── inject_edge_cases.py    <- cas limites + vérification automatique dans MongoDB
     ├── trace_inject_edge_cases.log
-    └── seed_historique.py      <- historique de journées passées (backfill Airflow)
+    ├── seed_historique.py      <- historique de journées passées (backfill Airflow)
+    └── empreinte_consolidations.py <- MD5 des consolidations (preuve d'idempotence)
 ```

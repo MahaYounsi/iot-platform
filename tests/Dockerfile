@@ -1,4 +1,5 @@
-# Image des scripts de test (injection de cas limites, données historiques).
+# Image des scripts de test (injection de cas limites, données historiques,
+# empreinte des consolidations).
 # Lancée à la demande : docker compose --profile tests run --rm service-tests
 FROM python:3.11-slim
 
