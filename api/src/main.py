@@ -11,6 +11,7 @@ Documentation interactive : http://localhost:3001/docs
 """
 
 import os
+import re
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
@@ -56,6 +57,11 @@ def serialiser(valeur):
     return valeur
 
 
+def tri_naturel(texte):
+    """capteur-2 avant capteur-10."""
+    return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", texte)]
+
+
 def page(curseur, total, numero, taille):
     return {
         "page": numero,
@@ -81,7 +87,7 @@ def lister_capteurs():
     capteurs = []
     # distinct + find_one triés : chaque requête est servie par l'index
     # unique (capteur_id, type, event_time).
-    for capteur_id in sorted(db.mesures.distinct("capteur_id")):
+    for capteur_id in sorted(db.mesures.distinct("capteur_id"), key=tri_naturel):
         dernieres = {}
         for type_mesure in TypeMesure:
             doc = db.mesures.find_one(
