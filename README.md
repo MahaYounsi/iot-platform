@@ -138,18 +138,22 @@ Le streaming ne produit que des données temps réel. Pour les journées passée
 docker compose --profile tests run --rm service-tests python seed_historique.py   # J-3, J-2, J-1
 ```
 
-Backfill (remplacer les dates : `-s` = J-3, `-e` = J, aujourd'hui). Le run de logical date `D 02:00` consolide la journée `D` :
+Backfill (remplacer les dates : `-s` = J-3, `-e` = J, aujourd'hui). Le run de logical date `D 02:00` consolide la journée `D`. On met le DAG en pause le temps du backfill (explication ci-dessous) :
 
 ```bash
-docker compose exec service-airflow airflow dags backfill -s 2026-11-26 -e 2026-11-29 iot_consolidation_quotidienne
-# 2e passage : --reset-dagruns force la ré-exécution (sans cette option, Airflow saute les runs déjà réussis)
+docker compose exec service-airflow airflow dags pause iot_consolidation_quotidienne
+
+# Passage 1, puis passage 2 (même commande). --reset-dagruns force la ré-exécution :
+# sans cette option, Airflow sauterait les runs déjà réussis.
 docker compose exec service-airflow airflow dags backfill -s 2026-11-26 -e 2026-11-29 --reset-dagruns -y iot_consolidation_quotidienne
+docker compose exec service-airflow airflow dags backfill -s 2026-11-26 -e 2026-11-29 --reset-dagruns -y iot_consolidation_quotidienne
+
+docker compose exec service-airflow airflow dags unpause iot_consolidation_quotidienne
 ```
 
 > `-e 2026-11-28` ne produirait que 2 runs : la borne de fin est le 28 à 00:00, donc le run du 28 à 02:00 est exclu.
 
-> **Erreur « Backfill cannot be created … already scheduled in a RUNNING state »** : au démarrage, le DAG étant actif, le scheduler lance de lui-même le run de la dernière période écoulée (J-2). Si ce run est encore en cours (par exemple en retry parce que le seed n'était pas encore fait), Airflow refuse de le convertir en backfill. Attendre qu'il soit terminé, puis relancer le backfill :
-> `docker compose exec service-airflow airflow dags list-runs -d iot_consolidation_quotidienne`
+> **Pourquoi la pause ?** Le DAG est actif dès le déploiement : au démarrage, le scheduler lance de lui-même le run de la dernière période écoulée (J-2), un run de type *scheduled*. `--reset-dagruns` remet ce run en file d'attente ; si le DAG est actif, le scheduler le reprend aussitôt, et le backfill s'arrête sur l'erreur « Backfill cannot be created … already scheduled in a RUNNING state » (Airflow refuse de convertir en backfill un run que le scheduler est en train d'exécuter). En pause, le scheduler ne touche plus au run et le backfill l'exécute lui-même. Le contenu produit est le même dans les deux modes : l'empreinte du jour traité par le run automatique est identique à celle des backfills.
 
 Preuve d'idempotence, à lancer après chaque passage (sans date : les 3 journées avant aujourd'hui) :
 
@@ -171,6 +175,7 @@ Résultat mesuré : empreintes MD5 identiques entre les deux passages, et un seu
 docker compose --profile tests run --rm service-tests python seed_historique.py --date 2026-11-20 --taux-dlq 0.05
 docker compose exec service-airflow airflow dags backfill -s 2026-11-20 -e 2026-11-21 iot_consolidation_quotidienne
 docker compose exec service-airflow cat /opt/airflow/logs/alertes_airflow.log
+#  (ces journées anciennes ne sont pas touchées par le scheduler : pas besoin de pause)
 #  ... | ECHEC DEFINITIF | tache=quality_check | journee=2026-11-20 | ... | erreur=Contrôle qualité KO pour le 2026-11-20 :
 #      taux de messages en DLQ trop élevé : 5.00% (4547 rejets / 90947 messages, seuil 2%)
 ```
